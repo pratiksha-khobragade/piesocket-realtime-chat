@@ -11,7 +11,7 @@ A small browser-based realtime chat room built with Vite, JavaScript, and the of
 ## 1. Clone the project
 
 ```bash
-git clone https://github.com/YOUR_GITHUB_USERNAME/piesocket-realtime-chat.git
+git clone https://github.com/pratiksha-khobragade/piesocket-realtime-chat.git
 cd piesocket-realtime-chat
 ```
 
