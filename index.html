@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="A simple realtime chat room built with PieSocket." />
+    <title>Realtime Chat | PieSocket</title>
+  </head>
+  <body>
+    <main class="app">
+      <section class="chat-card">
+        <header class="chat-header">
+          <div>
+            <p class="eyebrow">PIESOCKET DEMO</p>
+            <h1>Realtime Chat</h1>
+            <p class="subheading">A small room for live conversations.</p>
+          </div>
+          <span id="connection-status" class="status" role="status">Connecting…</span>
+        </header>
+
+        <form id="join-form" class="join-form">
+          <label for="username">Your name</label>
+          <input id="username" name="username" maxlength="24" placeholder="e.g. Alex" required />
+          <label for="room">Room name</label>
+          <input id="room" name="room" maxlength="40" value="general" required />
+          <button type="submit" id="join-button">Join room</button>
+        </form>
+
+        <section class="messages-section" aria-label="Chat messages">
+          <div id="messages" class="messages" aria-live="polite">
+            <p class="empty-state">Join a room to start chatting.</p>
+          </div>
+        </section>
+
+        <form id="message-form" class="message-form">
+          <input id="message-input" name="message" maxlength="500" placeholder="Write a message…" autocomplete="off" disabled required />
+          <button id="send-button" type="submit" disabled>Send</button>
+        </form>
+        <p class="hint">Open this page in two browser tabs and join the same room to test realtime messaging.</p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
