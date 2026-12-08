@@ -2,11 +2,17 @@
 import PieSocket from "piesocket-js";
 import "./style.css";
 
+// ------------------------------
 // PieSocket configuration
+// ------------------------------
+
 const apiKey = import.meta.env.VITE_PIESOCKET_API_KEY;
 const clusterId = import.meta.env.VITE_PIESOCKET_CLUSTER_ID;
 
+// ------------------------------
 // HTML elements
+// ------------------------------
+
 const statusEl = document.querySelector("#connection-status");
 const joinForm = document.querySelector("#join-form");
 const usernameInput = document.querySelector("#username");
@@ -18,18 +24,26 @@ const messageForm = document.querySelector("#message-form");
 const messageInput = document.querySelector("#message-input");
 const sendButton = document.querySelector("#send-button");
 
+// ------------------------------
 // Application state
+// ------------------------------
+
 let channel = null;
 let currentUser = "";
 let currentRoom = "";
 
-let typingTimeout = null;
 let isTyping = false;
+
+// Timer for periodically sending typing events
+let typingHeartbeatInterval = null;
+
+// Timer for detecting when the current user stops typing
+let typingInactivityTimeout = null;
 
 // Unique ID for this browser session
 const userId = crypto.randomUUID();
 
-// Stores other users who are currently typing
+// Other users who are currently typing
 const typingUsers = new Map();
 
 // ------------------------------
@@ -48,7 +62,9 @@ function setStatus(message, state = "") {
 function addMessage({ sender, text, sentAt }) {
   const emptyState = messagesEl.querySelector(".empty-state");
 
-  if (emptyState) emptyState.remove();
+  if (emptyState) {
+    emptyState.remove();
+  }
 
   const item = document.createElement("article");
   item.className = "message";
@@ -78,7 +94,7 @@ function addMessage({ sender, text, sentAt }) {
 }
 
 // ------------------------------
-// System messages
+// Display system messages
 // ------------------------------
 
 function showSystemMessage(message) {
@@ -129,7 +145,7 @@ function removeTypingUser(senderId) {
 }
 
 // ------------------------------
-// Send typing event
+// Send typing events
 // ------------------------------
 
 function sendTypingEvent(eventName) {
@@ -155,17 +171,17 @@ function handleUserTyping(data) {
   // Ignore our own typing events
   if (data.senderId === userId) return;
 
-  // Reset the user's automatic timeout
   const existingUser = typingUsers.get(data.senderId);
 
+  // Reset the previous timeout for this user
   if (existingUser?.timer) {
     clearTimeout(existingUser.timer);
   }
 
-  // Automatically remove the indicator after inactivity
+  // Remove the indicator if no refresh event arrives
   const timer = setTimeout(() => {
     removeTypingUser(data.senderId);
-  }, 3000);
+  }, 4000);
 
   typingUsers.set(data.senderId, {
     sender: data.sender,
@@ -176,7 +192,7 @@ function handleUserTyping(data) {
 }
 
 // ------------------------------
-// Handle incoming stop typing event
+// Handle incoming stop typing events
 // ------------------------------
 
 function handleUserStoppedTyping(data) {
@@ -223,7 +239,7 @@ joinForm.addEventListener("submit", async (event) => {
 
     channel = await pieSocket.subscribe(currentRoom);
 
-    // Listen for incoming chat messages
+    // Listen for chat messages
     channel.listen("chat-message", (data) => {
       if (!data || typeof data.text !== "string") return;
 
@@ -270,7 +286,7 @@ joinForm.addEventListener("submit", async (event) => {
 });
 
 // ------------------------------
-// Detect when current user types
+// Detect when the current user types
 // ------------------------------
 
 messageInput.addEventListener("input", () => {
@@ -279,16 +295,25 @@ messageInput.addEventListener("input", () => {
   const hasText = messageInput.value.trim().length > 0;
 
   if (hasText) {
-    // Send typing event only once per typing session
+    // Start a typing session
     if (!isTyping) {
       isTyping = true;
       sendTypingEvent("user-typing");
     }
 
-    // Reset the inactivity timer
-    clearTimeout(typingTimeout);
+    // Clear the previous heartbeat
+    clearInterval(typingHeartbeatInterval);
 
-    typingTimeout = setTimeout(() => {
+    // Keep refreshing the other user's typing indicator
+    typingHeartbeatInterval = setInterval(() => {
+      sendTypingEvent("user-typing");
+    }, 2000);
+
+    // Reset the inactivity timer
+    clearTimeout(typingInactivityTimeout);
+
+    // Stop typing after 1.5 seconds without input
+    typingInactivityTimeout = setTimeout(() => {
       stopTyping();
     }, 1500);
 
@@ -302,15 +327,20 @@ messageInput.addEventListener("input", () => {
 // ------------------------------
 
 function stopTyping() {
-  clearTimeout(typingTimeout);
+  clearInterval(typingHeartbeatInterval);
+  clearTimeout(typingInactivityTimeout);
+
+  typingHeartbeatInterval = null;
+  typingInactivityTimeout = null;
 
   if (!isTyping) return;
 
   isTyping = false;
+
   sendTypingEvent("user-stopped-typing");
 }
 
-// Stop typing when the user leaves the input
+// Stop typing when the user leaves the message box
 messageInput.addEventListener("blur", stopTyping);
 
 // ------------------------------
@@ -331,7 +361,7 @@ messageForm.addEventListener("submit", (event) => {
   };
 
   try {
-    // Stop typing before sending the message
+    // Stop the typing indicator before sending
     stopTyping();
 
     channel.publish("chat-message", payload);
