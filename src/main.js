@@ -1,30 +1,53 @@
+
 import PieSocket from "piesocket-js";
 import "./style.css";
 
+// PieSocket configuration
 const apiKey = import.meta.env.VITE_PIESOCKET_API_KEY;
 const clusterId = import.meta.env.VITE_PIESOCKET_CLUSTER_ID;
 
+// HTML elements
 const statusEl = document.querySelector("#connection-status");
 const joinForm = document.querySelector("#join-form");
 const usernameInput = document.querySelector("#username");
 const roomInput = document.querySelector("#room");
 const joinButton = document.querySelector("#join-button");
 const messagesEl = document.querySelector("#messages");
+const typingIndicator = document.querySelector("#typing-indicator");
 const messageForm = document.querySelector("#message-form");
 const messageInput = document.querySelector("#message-input");
 const sendButton = document.querySelector("#send-button");
 
+// Application state
 let channel = null;
 let currentUser = "";
 let currentRoom = "";
+
+let typingTimeout = null;
+let isTyping = false;
+
+// Unique ID for this browser session
+const userId = crypto.randomUUID();
+
+// Stores other users who are currently typing
+const typingUsers = new Map();
+
+// ------------------------------
+// Connection status
+// ------------------------------
 
 function setStatus(message, state = "") {
   statusEl.textContent = message;
   statusEl.dataset.state = state;
 }
 
+// ------------------------------
+// Display chat messages
+// ------------------------------
+
 function addMessage({ sender, text, sentAt }) {
   const emptyState = messagesEl.querySelector(".empty-state");
+
   if (emptyState) emptyState.remove();
 
   const item = document.createElement("article");
@@ -38,31 +61,147 @@ function addMessage({ sender, text, sentAt }) {
 
   const time = document.createElement("time");
   const date = sentAt ? new Date(sentAt) : new Date();
-  time.textContent = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  time.textContent = date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit"
+  });
 
   const body = document.createElement("p");
   body.textContent = text || "";
 
   meta.append(name, time);
   item.append(meta, body);
+
   messagesEl.append(item);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
+// ------------------------------
+// System messages
+// ------------------------------
+
 function showSystemMessage(message) {
   const item = document.createElement("p");
+
   item.className = "system-message";
   item.textContent = message;
+
   messagesEl.append(item);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
+
+// ------------------------------
+// Update typing indicator UI
+// ------------------------------
+
+function updateTypingIndicator() {
+  const names = [...typingUsers.values()].map(user => user.sender);
+
+  if (names.length === 0) {
+    typingIndicator.textContent = "";
+    return;
+  }
+
+  if (names.length === 1) {
+    typingIndicator.textContent = `${names[0]} is typing...`;
+  } else if (names.length === 2) {
+    typingIndicator.textContent =
+      `${names[0]} and ${names[1]} are typing...`;
+  } else {
+    typingIndicator.textContent = "Several people are typing...";
+  }
+}
+
+// ------------------------------
+// Remove a typing user
+// ------------------------------
+
+function removeTypingUser(senderId) {
+  const user = typingUsers.get(senderId);
+
+  if (user?.timer) {
+    clearTimeout(user.timer);
+  }
+
+  typingUsers.delete(senderId);
+  updateTypingIndicator();
+}
+
+// ------------------------------
+// Send typing event
+// ------------------------------
+
+function sendTypingEvent(eventName) {
+  if (!channel) return;
+
+  try {
+    channel.publish(eventName, {
+      sender: currentUser,
+      senderId: userId
+    });
+  } catch (error) {
+    console.error("Typing event failed:", error);
+  }
+}
+
+// ------------------------------
+// Handle incoming typing events
+// ------------------------------
+
+function handleUserTyping(data) {
+  if (!data || !data.senderId || !data.sender) return;
+
+  // Ignore our own typing events
+  if (data.senderId === userId) return;
+
+  // Reset the user's automatic timeout
+  const existingUser = typingUsers.get(data.senderId);
+
+  if (existingUser?.timer) {
+    clearTimeout(existingUser.timer);
+  }
+
+  // Automatically remove the indicator after inactivity
+  const timer = setTimeout(() => {
+    removeTypingUser(data.senderId);
+  }, 3000);
+
+  typingUsers.set(data.senderId, {
+    sender: data.sender,
+    timer
+  });
+
+  updateTypingIndicator();
+}
+
+// ------------------------------
+// Handle incoming stop typing event
+// ------------------------------
+
+function handleUserStoppedTyping(data) {
+  if (!data || !data.senderId) return;
+
+  // Ignore our own events
+  if (data.senderId === userId) return;
+
+  removeTypingUser(data.senderId);
+}
+
+// ------------------------------
+// Join chat room
+// ------------------------------
 
 joinForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
   if (!apiKey || !clusterId) {
     setStatus("Add your API details in .env", "error");
-    showSystemMessage("Missing PieSocket configuration. Copy .env.example to .env and add your cluster ID and API key.");
+
+    showSystemMessage(
+      "Missing PieSocket configuration. Copy .env.example to .env and add your cluster ID and API key."
+    );
+
     return;
   }
 
@@ -84,32 +223,105 @@ joinForm.addEventListener("submit", async (event) => {
 
     channel = await pieSocket.subscribe(currentRoom);
 
+    // Listen for incoming chat messages
     channel.listen("chat-message", (data) => {
-      // Ignore malformed events so one bad payload does not break the UI.
       if (!data || typeof data.text !== "string") return;
+
       addMessage(data);
     });
 
+    // Listen for typing events
+    channel.listen("user-typing", handleUserTyping);
+
+    // Listen for stop typing events
+    channel.listen("user-stopped-typing", handleUserStoppedTyping);
+
+    // Reset the chat interface
     messagesEl.replaceChildren();
-    showSystemMessage(`You joined #${currentRoom}. Share this room name with another person.`);
+    typingUsers.clear();
+    updateTypingIndicator();
+
+    showSystemMessage(
+      `You joined #${currentRoom}. Share this room name with another person.`
+    );
+
+    // Enable chat controls
     messageInput.disabled = false;
     sendButton.disabled = false;
+
     usernameInput.disabled = true;
     roomInput.disabled = true;
+
     joinButton.textContent = "Joined";
+
     setStatus("Connected", "connected");
+
   } catch (error) {
     console.error("PieSocket connection failed:", error);
+
     setStatus("Connection failed", "error");
-    showSystemMessage("Could not join the room. Check your PieSocket cluster ID, API key, and network connection, then refresh.");
+
+    showSystemMessage(
+      "Could not join the room. Check your PieSocket cluster ID, API key, and network connection, then refresh."
+    );
+
     joinButton.disabled = false;
   }
 });
+
+// ------------------------------
+// Detect when current user types
+// ------------------------------
+
+messageInput.addEventListener("input", () => {
+  if (!channel) return;
+
+  const hasText = messageInput.value.trim().length > 0;
+
+  if (hasText) {
+    // Send typing event only once per typing session
+    if (!isTyping) {
+      isTyping = true;
+      sendTypingEvent("user-typing");
+    }
+
+    // Reset the inactivity timer
+    clearTimeout(typingTimeout);
+
+    typingTimeout = setTimeout(() => {
+      stopTyping();
+    }, 1500);
+
+  } else {
+    stopTyping();
+  }
+});
+
+// ------------------------------
+// Stop typing
+// ------------------------------
+
+function stopTyping() {
+  clearTimeout(typingTimeout);
+
+  if (!isTyping) return;
+
+  isTyping = false;
+  sendTypingEvent("user-stopped-typing");
+}
+
+// Stop typing when the user leaves the input
+messageInput.addEventListener("blur", stopTyping);
+
+// ------------------------------
+// Send chat message
+// ------------------------------
 
 messageForm.addEventListener("submit", (event) => {
   event.preventDefault();
 
   const text = messageInput.value.trim();
+
   if (!text || !channel) return;
 
   const payload = {
@@ -119,11 +331,19 @@ messageForm.addEventListener("submit", (event) => {
   };
 
   try {
+    // Stop typing before sending the message
+    stopTyping();
+
     channel.publish("chat-message", payload);
+
     messageInput.value = "";
     messageInput.focus();
+
   } catch (error) {
     console.error("Message publish failed:", error);
-    showSystemMessage("Message could not be sent. Check the browser console for details.");
+
+    showSystemMessage(
+      "Message could not be sent. Check the browser console for details."
+    );
   }
 });
